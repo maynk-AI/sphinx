@@ -51,7 +51,9 @@ def run_session_question_generation(session_id: UUID) -> None:
             ).scalar_one()
             session.status = "active"
             db.commit()
-        except Exception:
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
             db.rollback()
             logger.exception("Question generation failed for session %s", session_id)
             session = db.execute(

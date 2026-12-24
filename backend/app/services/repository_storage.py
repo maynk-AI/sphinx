@@ -9,7 +9,7 @@ from app.models.code_chunk import CodeChunk
 from app.models.repository_file import RepositoryFile
 from app.services.code_chunker import chunk_parsed_file
 from app.services.code_parser import parse_source_file
-from app.services.file_filter import filter_repository_files
+from app.services.file_filter import contains_credentials, filter_repository_files
 from app.services.github import (
     create_installation_token,
     get_repository_file_content,
@@ -123,7 +123,6 @@ async def process_and_store_repository(
             .where(RepositoryFile.repository_id == repository_id)
             .group_by(CodeChunk.repository_file_id)
         ).all())
-        db.commit()
 
         total_chunks = 0
 
@@ -146,6 +145,8 @@ async def process_and_store_repository(
                     client=client,
                     expected_sha=file["sha"],
                 )
+                if "\x00" in content or contains_credentials(content):
+                    raise ValueError("Unsupported binary or sensitive file")
             except (UnicodeDecodeError, ValueError):
                 if existing_file_id is not None:
                     db.execute(
@@ -156,7 +157,6 @@ async def process_and_store_repository(
                     db.execute(
                         delete(RepositoryFile).where(RepositoryFile.id == existing_file_id)
                     )
-                    db.commit()
                 continue
 
             parsed_file = parse_source_file(file["path"], content)
@@ -175,7 +175,6 @@ async def process_and_store_repository(
                 file_data,
                 chunks,
             )
-            db.commit()
 
             total_chunks += len(chunks)
 

@@ -148,9 +148,9 @@ export default function NewInterviewPage() {
         </div>
         <form
           onSubmit={startInterview}
-          className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]"
+          className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]"
         >
-          <div className="space-y-5">
+          <div className="min-w-0 space-y-5">
             <section className="rounded-xl border border-border bg-card p-5 sm:p-6">
               <div className="mb-5 flex items-center gap-3">
                 <div className="flex size-9 items-center justify-center rounded-lg bg-primary/[.1] text-primary">
@@ -168,14 +168,15 @@ export default function NewInterviewPage() {
               {loading ? (
                 <div className="h-16 animate-pulse rounded-lg bg-muted" />
               ) : repos.length ? (
-                <div className="grid gap-2">
+                <div className="grid min-w-0 gap-2">
                   {repos.map((repo) => (
                     <button
                       type="button"
                       disabled={starting || Boolean(pendingSessionId)}
                       onClick={() => setRepositoryId(repo.id)}
                       key={repo.id}
-                      className={`flex items-center gap-3 rounded-lg border p-3.5 text-left transition ${repositoryId === repo.id ? "border-primary/50 bg-primary/[.07]" : "border-border hover:bg-accent/60"}`}
+                      title={repo.description || undefined}
+                      className={`flex w-full min-w-0 max-w-full items-center gap-3 overflow-hidden rounded-lg border p-3.5 text-left transition ${repositoryId === repo.id ? "border-primary/50 bg-primary/[.07]" : "border-border hover:bg-accent/60"}`}
                     >
                       <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-muted-foreground">
                         <FolderGit2 className="size-4" />
@@ -184,7 +185,7 @@ export default function NewInterviewPage() {
                         <p className="truncate text-xs font-semibold">
                           {repo.full_name}
                         </p>
-                        <p title={repo.description || undefined} className="mt-1 w-full truncate text-[11px] text-muted-foreground">
+                        <p className="mt-1 w-full min-w-0 max-w-full line-clamp-2 break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
                           {repo.description || repo.language || "Repository"}
                         </p>
                       </div>
@@ -245,7 +246,7 @@ export default function NewInterviewPage() {
               </div>
             </section>
           </div>
-          <aside className="h-fit rounded-xl border border-border bg-card p-5 sm:p-6">
+          <aside className="h-fit min-w-0 rounded-xl border border-border bg-card p-5 sm:p-6">
             <div className="flex items-center gap-3">
               <div className="flex size-9 items-center justify-center rounded-lg bg-primary/[.1] text-primary">
                 <MessageSquareText className="size-4" />
