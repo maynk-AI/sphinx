@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -39,14 +39,8 @@ type RepositorySyncStatus = {
   repository_id: string;
   repository_name: string;
   sync_status: "pending" | "processing" | "completed" | "failed";
-  sync_error: string | null;
   last_synced_at: string | null;
-};
-
-type RepositoryChunksResponse = {
-  repository_id: string;
-  repository_name: string;
-  total_chunks: number;
+  total_chunks: number | null;
 };
 
 export default function RepositoriesPage() {
@@ -54,21 +48,32 @@ export default function RepositoriesPage() {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState<number | null>(null);
+  const [syncStage, setSyncStage] = useState("");
   const [synced, setSynced] = useState<number[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const loadSequence = useRef(0);
+  const syncController = useRef<AbortController | null>(null);
 
   const load = () => {
+    const sequence = ++loadSequence.current;
     setLoading(true);
     setError("");
     frontendApi<{ repositories: GitHubRepo[] }>("/users/github-repositories")
-      .then((result) => setRepos(result.repositories))
-      .catch((reason) => setError(errorMessage(reason)))
-      .finally(() => setLoading(false));
+      .then((result) => {
+        if (sequence === loadSequence.current) setRepos(result.repositories);
+      })
+      .catch((reason) => {
+        if (sequence === loadSequence.current) setError(errorMessage(reason));
+      })
+      .finally(() => {
+        if (sequence === loadSequence.current) setLoading(false);
+      });
   };
   useEffect(() => {
     void Promise.resolve().then(load);
   }, []);
+  useEffect(() => () => syncController.current?.abort(), []);
   const filtered = useMemo(
     () =>
       repos.filter((repo) =>
@@ -81,32 +86,44 @@ export default function RepositoriesPage() {
 
   
 async function syncRepository(repo: GitHubRepo) {
+  if (syncController.current) return;
+  const controller = new AbortController();
+  syncController.current = controller;
   setSyncing(repo.id);
+  setSyncStage("Preparing repository…");
   setError("");
   setNotice("");
 
   try {
-    // 1. Queue the background sync.
     const result = await frontendApi<RepositorySyncResponse>(
       "/repositories/sync",
       {
         method: "POST",
+        signal: controller.signal,
         body: JSON.stringify({
           github_repo_id: repo.id,
+          name: repo.name,
+          full_name: repo.full_name,
+          owner: repo.full_name.split("/")[0],
+          default_branch: repo.default_branch,
+          is_private: repo.private,
+          html_url: repo.html_url,
+          description: repo.description,
         }),
       },
     );
 
     const repositoryId = result.repository_id;
 
-    // 2. Poll until the background worker finishes.
+    setSyncStage("Waiting for synchronization to start…");
     let syncStatus: RepositorySyncStatus | null = null;
 
-    for (let attempt = 0; attempt < 150; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+    for (let attempt = 0; attempt < 120; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(2000 + attempt * 50, 5000)));
 
       syncStatus = await frontendApi<RepositorySyncStatus>(
         `/repositories/${repositoryId}/sync-status`,
+        { signal: controller.signal },
       );
 
       if (syncStatus.sync_status === "completed") {
@@ -114,36 +131,34 @@ async function syncRepository(repo: GitHubRepo) {
       }
 
       if (syncStatus.sync_status === "failed") {
-        throw new Error(
-          syncStatus.sync_error || "Repository synchronization failed.",
-        );
+        throw new Error("Repository synchronization didn’t finish. Please try again.");
       }
+      setSyncStage(syncStatus.sync_status === "pending" ? "Waiting to start…" : "Processing and indexing source files…");
     }
 
-    // 3. Handle timeout.
     if (syncStatus?.sync_status !== "completed") {
       throw new Error(
-        "Repository indexing is taking longer than expected. Check its sync status before retrying.",
+        "We couldn’t confirm that synchronization finished. It may still be running; check its status before retrying.",
       );
     }
 
-    // 4. Retrieve the actual indexed chunk count.
-    const chunks = await frontendApi<RepositoryChunksResponse>(
-      `/repositories/${repositoryId}/chunks`,
-    );
-
+    setSyncStage("Finishing up…");
     setSynced((current) => [
       ...new Set([...current, repo.id]),
     ]);
 
     setNotice(
-      `${repo.full_name} is ready. ${chunks.total_chunks} code chunks indexed.`,
+      `${repo.full_name} is ready. ${syncStatus.total_chunks ?? 0} code chunks indexed.`,
     );
 
   } catch (reason) {
-    setError(errorMessage(reason));
+    if (!controller.signal.aborted) setError(errorMessage(reason));
   } finally {
-    setSyncing(null);
+    if (!controller.signal.aborted) {
+      syncController.current = null;
+      setSyncing(null);
+      setSyncStage("");
+    }
   }
 }
 
@@ -197,7 +212,7 @@ async function syncRepository(repo: GitHubRepo) {
             >
               <span>{error}</span>
               {error.toLowerCase().includes("installation") ||
-              error.toLowerCase().includes("connected") ? (
+              error.toLowerCase().includes("connected") || error.toLowerCase().includes("github account") ? (
                 <Link
                   href="/github/install"
                   className="shrink-0 font-semibold text-danger"
@@ -276,7 +291,7 @@ async function syncRepository(repo: GitHubRepo) {
                     </div>
                   </div>
                   <button
-                    disabled={syncing === repo.id}
+                    disabled={syncing !== null}
                     onClick={() => syncRepository(repo)}
                     className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold transition hover:bg-accent disabled:cursor-wait disabled:opacity-60"
                   >
@@ -288,7 +303,7 @@ async function syncRepository(repo: GitHubRepo) {
                       <RefreshCw className="size-3.5" />
                     )}
                     {syncing === repo.id
-                      ? "Syncing…"
+                      ? <span title={syncStage} className="max-w-36 truncate">{syncStage || "Syncing…"}</span>
                       : synced.includes(repo.id)
                         ? "Synced"
                         : "Sync repository"}

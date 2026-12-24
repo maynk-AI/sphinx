@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -25,11 +25,22 @@ export default function InterviewReportPage() {
   const [result, setResult] = useState<InterviewResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const loadSequence = useRef(0);
   useEffect(() => {
+    const sequence = ++loadSequence.current;
     frontendApi<InterviewResult>(`/interviews/sessions/${sessionId}/results`)
-      .then(setResult)
-      .catch((reason) => setError(errorMessage(reason)))
-      .finally(() => setLoading(false));
+      .then((data) => {
+        if (sequence === loadSequence.current) {
+          setResult(data);
+          setError("");
+        }
+      })
+      .catch((reason) => {
+        if (sequence === loadSequence.current) setError(errorMessage(reason));
+      })
+      .finally(() => {
+        if (sequence === loadSequence.current) setLoading(false);
+      });
   }, [sessionId]);
 
   return (
@@ -42,7 +53,7 @@ export default function InterviewReportPage() {
         >
           <ArrowLeft className="size-3.5" /> Interview history
         </Link>
-        {loading ? (
+        {loading || (!error && result?.session.id !== sessionId) ? (
           <div className="mt-6 h-80 animate-pulse rounded-xl bg-muted" />
         ) : error || !result ? (
           <div

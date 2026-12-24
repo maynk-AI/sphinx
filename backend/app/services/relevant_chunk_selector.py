@@ -125,17 +125,14 @@ def score_chunk(
 
     score = 0
 
-    # File-path relevance
     for keyword in rules["path"]:
         if keyword in file_path:
             score += 5
 
-    # Code-content relevance
     for keyword in rules["content"]:
         if keyword in content:
             score += 2
 
-    # Debugging bonus for chunks with parser errors
     if category == "debugging" and chunk["has_errors"]:
         score += 5
 
@@ -164,7 +161,6 @@ def select_relevant_chunks(
 
         chunk_size = len(formatted_chunk) + 2
 
-        # Skip chunks that exceed the remaining budget
         if total_chars + chunk_size > MAX_CONTEXT_CHARS:
             continue
 

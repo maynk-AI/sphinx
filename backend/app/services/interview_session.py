@@ -1,12 +1,14 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.interview_answer import InterviewAnswer
 from app.models.interview_evaluation import InterviewEvaluation
 from app.models.interview_question import InterviewQuestion
+from app.models.code_chunk import CodeChunk
+from app.models.repository_file import RepositoryFile
 from app.models.repository import Repository
 from app.models.interview_session import InterviewSession
 from app.schemas.interview_session import InterviewSessionCreate
@@ -17,10 +19,29 @@ def create_interview_session(
     request : InterviewSessionCreate,
 ) -> InterviewSession:
 
-    repository = db.query(Repository).filter(Repository.id ==request.repository_id , Repository.user_id == user_id).first()
+    repository = db.execute(
+        select(Repository)
+        .where(
+            Repository.id == request.repository_id,
+            Repository.user_id == user_id,
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
 
     if not repository:
         raise ValueError("Repository not found or access denied")
+
+    if repository.sync_status != "completed":
+        raise ValueError("Repository indexing is not complete")
+
+    indexed_chunks = db.execute(
+        select(func.count())
+        .select_from(RepositoryFile)
+        .join(CodeChunk, CodeChunk.repository_file_id == RepositoryFile.id)
+        .where(RepositoryFile.repository_id == repository.id)
+    ).scalar_one()
+    if indexed_chunks == 0:
+        raise ValueError("Repository has no indexed code to use")
 
     session = InterviewSession(
         user_id = user_id,

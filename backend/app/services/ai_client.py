@@ -5,8 +5,8 @@ from app.core.config import settings
 client = AsyncOpenAI(
     base_url="https://router.huggingface.co/v1",
     api_key = settings.hf_token,
-    timeout = 60.0,
-    max_retries = 2
+    timeout = 45.0,
+    max_retries = 1
 )
 
 async def generate_completion(messages:list[ChatCompletionMessageParam])->str:

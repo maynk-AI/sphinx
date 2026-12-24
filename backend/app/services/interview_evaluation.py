@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 
 from sqlalchemy import select
@@ -11,6 +12,8 @@ from app.schemas.interview_evaluation import CriterionResult, InterviewEvaluatio
 from app.services.ai_client import generate_completion
 from app.services.prompt_builder import build_evaluation_prompt
 from datetime import datetime, timezone
+
+logger = logging.getLogger(__name__)
 
 
 def calculate_evaluation_score(criteria_results: list[CriterionResult]) -> int:
@@ -148,8 +151,9 @@ async def evaluate_and_save_answer(
 
         return evaluation
 
-    except Exception as error:
+    except Exception:
         db.rollback()
+        logger.exception("Evaluation failed for answer %s", answer_id)
 
         evaluation = db.execute(
             select(InterviewEvaluation).where(
@@ -158,7 +162,7 @@ async def evaluate_and_save_answer(
         ).scalar_one()
 
         evaluation.status = "failed"
-        evaluation.error_message = str(error)[:2000]
+        evaluation.error_message = "Evaluation couldn’t be completed. Please try again."
 
         db.commit()
         raise

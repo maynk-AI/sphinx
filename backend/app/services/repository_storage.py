@@ -83,10 +83,12 @@ async def process_and_store_repository(
     owner: str,
     repo: str,
     branch: str,
+    access_token: str | None = None,
 ) -> int:
 
-    installation_token = await create_installation_token(installation_id)
-    access_token = installation_token["token"]
+    if access_token is None:
+        installation_token = await create_installation_token(installation_id)
+        access_token = installation_token["token"]
 
     async with httpx.AsyncClient(timeout=30.0) as client:
 
@@ -108,41 +110,29 @@ async def process_and_store_repository(
         }
 
         stored_files = db.execute(
-            select(RepositoryFile).where(
+            select(RepositoryFile.id, RepositoryFile.file_path, RepositoryFile.sha).where(
                 RepositoryFile.repository_id == repository_id
             )
-        ).scalars().all()
-
-        for stored_file in stored_files:
-            if stored_file.file_path not in current_paths:
-                db.execute(
-                    delete(CodeChunk).where(
-                        CodeChunk.repository_file_id == stored_file.id
-                    )
-                )
-                db.delete(stored_file)
+        ).all()
+        stored_snapshot = [(row.id, row.file_path) for row in stored_files]
+        stored_shas = {row.file_path: row.sha for row in stored_files}
+        stored_ids = {row.file_path: row.id for row in stored_files}
+        chunk_counts = dict(db.execute(
+            select(CodeChunk.repository_file_id, func.count())
+            .join(RepositoryFile, CodeChunk.repository_file_id == RepositoryFile.id)
+            .where(RepositoryFile.repository_id == repository_id)
+            .group_by(CodeChunk.repository_file_id)
+        ).all())
+        db.commit()
 
         total_chunks = 0
 
         for file in filtered_files:
 
-            statement = select(RepositoryFile).where(
-                RepositoryFile.repository_id == repository_id,
-                RepositoryFile.file_path == file["path"],
-            )
+            existing_file_id = stored_ids.get(file["path"])
 
-            existing_file = db.execute(statement).scalar_one_or_none()
-
-            if existing_file is not None and existing_file.sha == file["sha"]:
-                chunk_count = db.execute(
-                    select(func.count())
-                    .select_from(CodeChunk)
-                    .where(
-                        CodeChunk.repository_file_id == existing_file.id
-                    )
-                ).scalar_one()
-
-                total_chunks += chunk_count
+            if existing_file_id is not None and stored_shas[file["path"]] == file["sha"]:
+                total_chunks += chunk_counts.get(existing_file_id, 0)
                 continue
 
             try:
@@ -154,8 +144,19 @@ async def process_and_store_repository(
                     branch,
                     access_token=access_token,
                     client=client,
+                    expected_sha=file["sha"],
                 )
             except (UnicodeDecodeError, ValueError):
+                if existing_file_id is not None:
+                    db.execute(
+                        delete(CodeChunk).where(
+                            CodeChunk.repository_file_id == existing_file_id
+                        )
+                    )
+                    db.execute(
+                        delete(RepositoryFile).where(RepositoryFile.id == existing_file_id)
+                    )
+                    db.commit()
                 continue
 
             parsed_file = parse_source_file(file["path"], content)
@@ -174,7 +175,25 @@ async def process_and_store_repository(
                 file_data,
                 chunks,
             )
+            db.commit()
 
             total_chunks += len(chunks)
+
+        obsolete_ids = [
+            stored_file_id
+            for stored_file_id, stored_file_path in stored_snapshot
+            if stored_file_path not in current_paths
+        ]
+        if obsolete_ids:
+            for offset in range(0, len(obsolete_ids), 1000):
+                file_ids = obsolete_ids[offset:offset + 1000]
+                db.execute(
+                    delete(CodeChunk).where(
+                        CodeChunk.repository_file_id.in_(file_ids)
+                    )
+                )
+                db.execute(
+                    delete(RepositoryFile).where(RepositoryFile.id.in_(file_ids))
+                )
 
         return total_chunks

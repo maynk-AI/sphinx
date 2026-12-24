@@ -1,6 +1,7 @@
 
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.schemas.interview import (
@@ -13,6 +14,7 @@ from app.services.chunk_retrieval import get_repository_chunks
 from app.services.prompt_builder import build_followup_prompt, build_question_prompt
 from app.services.relevant_chunk_selector import select_relevant_chunks
 from app.services.chunk_retrieval import RepositoryChunk
+from app.models.repository import Repository
 
 
 
@@ -30,6 +32,14 @@ async def generate_interview_question(
     db: Session,
     repository_id: UUID,
 ) -> InterviewQuestions:
+
+    repository = db.execute(
+        select(Repository)
+        .where(Repository.id == repository_id)
+        .with_for_update(read=True)
+    ).scalar_one_or_none()
+    if repository is None or repository.sync_status != "completed":
+        raise ValueError("Repository indexing is not complete")
 
     chunks = get_repository_chunks(db, repository_id)
 
@@ -52,6 +62,7 @@ async def generate_interview_question(
         category=category,
     )
 
+    db.commit()
     ai_response = await generate_completion(messages)
 
     question = InterviewQuestions.model_validate_json(ai_response)
@@ -97,6 +108,15 @@ async def generate_followup_question(
     db:Session,
     repository_id:UUID
 ) -> InterviewQuestions:
+
+    repository = db.execute(
+        select(Repository)
+        .where(Repository.id == repository_id)
+        .with_for_update(read=True)
+    ).scalar_one_or_none()
+    if repository is None or repository.sync_status != "completed":
+        raise ValueError("Repository indexing is not complete")
+
     chunks = get_repository_chunks(db,repository_id)
 
     if not chunks :
@@ -118,6 +138,7 @@ async def generate_followup_question(
         repository_context=repository_context,
     )
 
+    db.commit()
     ai_response = await generate_completion(messages)
 
     question = InterviewQuestions.model_validate_json(ai_response)

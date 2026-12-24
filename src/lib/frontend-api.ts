@@ -93,28 +93,15 @@ export interface InterviewHistory {
   sessions: InterviewSession[];
 }
 
-function getErrorMessage(data: unknown, status: number): string {
-  if (data && typeof data === "object" && "detail" in data) {
-    const detail = data.detail;
-
-    if (typeof detail === "string") {
-      return detail;
-    }
-
-    if (Array.isArray(detail)) {
-      return detail
-        .map((item) => {
-          if (item && typeof item === "object" && "msg" in item) {
-            return String(item.msg);
-          }
-
-          return String(item);
-        })
-        .join("; ");
-    }
-  }
-
-  return `Request failed (${status})`;
+function getErrorMessage(status: number, path: string): string {
+  if (status === 401) return "Your session has expired. Please sign in again.";
+  if (status === 403) return "You don’t have access to this item.";
+  if (status === 404 && path === "/users/github-repositories") return "Your GitHub account isn’t connected. Open Repositories to connect it.";
+  if (status === 404) return "The requested item could not be found.";
+  if (status === 409) return "This action is already underway or is not available right now.";
+  if (status === 422) return "Some information is missing or invalid. Check your choices and try again.";
+  if (status >= 500) return "We couldn’t reach the service just now. Please try again shortly.";
+  return "We couldn’t complete that request. Please try again.";
 }
 
 export async function frontendApi<T>(
@@ -129,10 +116,21 @@ export async function frontendApi<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`/api/backend${path}`, {
-    ...init,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`/api/backend${path}`, {
+      ...init,
+      headers,
+      signal: init.signal
+        ? AbortSignal.any([init.signal, AbortSignal.timeout(150_000)])
+        : AbortSignal.timeout(150_000),
+    });
+  } catch (reason) {
+    if (reason instanceof DOMException && (reason.name === "AbortError" || reason.name === "TimeoutError")) {
+      throw new Error("This is taking longer than expected. Please try again; background work may still be running.");
+    }
+    throw new Error("We couldn’t reach SPHINX right now. Check your connection and try again.");
+  }
 
   const contentType = response.headers.get("content-type") ?? "";
 
@@ -145,7 +143,7 @@ export async function frontendApi<T>(
   }
 
   if (!response.ok) {
-    throw new Error(getErrorMessage(data, response.status));
+    throw new Error(getErrorMessage(response.status, path));
   }
 
   return data as T;
@@ -166,6 +164,9 @@ export function formatDate(value: string): string {
 }
 
 export function errorMessage(error: unknown): string {
+  if (error instanceof DOMException && (error.name === "AbortError" || error.name === "TimeoutError")) {
+    return "This is taking longer than expected. Please try again; background work may still be running.";
+  }
   return error instanceof Error
     ? error.message
     : "Something went wrong. Please try again.";

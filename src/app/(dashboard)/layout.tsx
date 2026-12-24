@@ -6,7 +6,6 @@ import { syncCurrentUser } from "@/lib/user-sync";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import Link from "next/link";
-import { BackendApiError } from "@/lib/api-client";
 
 async function AuthenticatedDashboard({ children }: { children: ReactNode }) {
   await connection();
@@ -15,21 +14,7 @@ async function AuthenticatedDashboard({ children }: { children: ReactNode }) {
   try {
     await syncCurrentUser();
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unexpected backend connection error.";
-    const title =
-      error instanceof BackendApiError && error.status !== 503
-        ? "SPHINX couldn’t sync your account"
-        : "SPHINX couldn’t reach its backend";
-    let healthUrl: string | undefined;
-    try {
-      const origin = process.env.BACKEND_URL?.trim();
-      if (origin) healthUrl = new URL("/health", origin).toString();
-    } catch {
-      healthUrl = undefined;
-    }
+    console.error("Account synchronization failed", error);
     return (
       <DashboardShell
         profile={{
@@ -47,16 +32,13 @@ async function AuthenticatedDashboard({ children }: { children: ReactNode }) {
               SERVICE CONNECTION
             </p>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight">
-              {title}
+              SPHINX is temporarily unavailable
             </h1>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
               Your sign-in is active, but SPHINX could not finish syncing your
-              account with FastAPI. Check the service and its authentication
-              configuration, then retry.
+              account right now. Your sign-in is still active. Please try again
+              in a moment.
             </p>
-            <pre className="mt-5 overflow-x-auto whitespace-pre-wrap rounded-lg border border-border bg-background p-3 text-xs text-muted-foreground">
-              {message}
-            </pre>
             <div className="mt-5 flex flex-wrap gap-3">
               <Link
                 href="/dashboard"
@@ -64,16 +46,6 @@ async function AuthenticatedDashboard({ children }: { children: ReactNode }) {
               >
                 Retry connection
               </Link>
-              {healthUrl && (
-                <a
-                  href={healthUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex h-10 items-center rounded-lg border border-border px-4 text-xs font-semibold hover:bg-accent"
-                >
-                  Check backend health
-                </a>
-              )}
             </div>
           </section>
         </main>

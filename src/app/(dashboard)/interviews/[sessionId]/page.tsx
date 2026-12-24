@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -32,23 +32,28 @@ export default function InterviewWorkspacePage() {
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  const loadSequence = useRef(0);
+  const retryController = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
+    setLoading(true);
     setError("");
     try {
       const data = await frontendApi<InterviewResult>(
         `/interviews/sessions/${sessionId}/results`,
       );
-      setResult(data);
+      if (sequence === loadSequence.current) setResult(data);
     } catch (reason) {
-      setError(errorMessage(reason));
+      if (sequence === loadSequence.current) setError(errorMessage(reason));
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current) setLoading(false);
     }
   }, [sessionId]);
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load]);
+  useEffect(() => () => retryController.current?.abort(), []);
 
   const questions = useMemo(() => result?.questions ?? [], [result]);
   const current = questions[index];
@@ -123,6 +128,37 @@ export default function InterviewWorkspacePage() {
     }
   }
 
+  async function retryGeneration() {
+    retryController.current?.abort();
+    const controller = new AbortController();
+    retryController.current = controller;
+    setWorking(true);
+    setError("");
+    try {
+      await frontendApi(`/interviews/sessions/${sessionId}/questions`, { method: "POST", signal: controller.signal });
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const status = await frontendApi<{ status: "generating" | "ready" | "failed" }>(
+          `/interviews/sessions/${sessionId}/questions`,
+          { signal: controller.signal },
+        );
+        if (status.status === "ready") {
+          await load();
+          return;
+        }
+        if (status.status === "failed") throw new Error("We couldn’t finish generating your questions. Please try again.");
+        await new Promise((resolve) => setTimeout(resolve, Math.min(2000 + attempt * 50, 5000)));
+      }
+      throw new Error("Question generation is still running. Try again in a moment to check its progress.");
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(errorMessage(reason));
+    } finally {
+      if (!controller.signal.aborted) {
+        retryController.current = null;
+        setWorking(false);
+      }
+    }
+  }
+
   return (
     <div className="min-h-svh">
       <DashboardHeader />
@@ -153,19 +189,26 @@ export default function InterviewWorkspacePage() {
             <div className="h-56 animate-pulse rounded-xl bg-muted" />
             <div className="h-[480px] animate-pulse rounded-xl bg-muted" />
           </div>
-        ) : !result || !current ? (
+        ) : !result || !current || result.session.status === "generation_failed" ? (
           <div className="mx-auto mt-16 max-w-md rounded-xl border border-border bg-card p-8 text-center">
-            <CircleHelp className="mx-auto size-7 text-muted-foreground" />
-            <h2 className="mt-4 font-semibold">Interview unavailable</h2>
-            <p className="mt-2 text-sm text-muted-foreground">
-              {error || "This session has no questions to show."}
-            </p>
-            <Link
-              href="/interviews/new"
-              className="mt-5 inline-block text-sm font-semibold text-primary"
-            >
-              Create an interview
-            </Link>
+            {result?.session.status === "generation_failed" ? (
+              <>
+                <LoaderCircle className={`mx-auto size-7 text-muted-foreground ${working ? "animate-spin" : ""}`} />
+                <h2 className="mt-4 font-semibold">Question generation needs another try</h2>
+                <p className="mt-2 text-sm text-muted-foreground">Your session is saved. Retry to resume generating its remaining questions.</p>
+                {error && <p role="alert" className="mt-3 text-xs text-danger-foreground">{error}</p>}
+                <button disabled={working} onClick={retryGeneration} className="mt-5 rounded-lg bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground disabled:opacity-50">
+                  {working ? "Generating questions…" : "Retry question generation"}
+                </button>
+              </>
+            ) : (
+              <>
+                <CircleHelp className="mx-auto size-7 text-muted-foreground" />
+                <h2 className="mt-4 font-semibold">Interview unavailable</h2>
+                <p className="mt-2 text-sm text-muted-foreground">{error || "This session has no questions to show."}</p>
+                <Link href="/interviews/new" className="mt-5 inline-block text-sm font-semibold text-primary">Create an interview</Link>
+              </>
+            )}
           </div>
         ) : (
           <div className="grid gap-4 lg:grid-cols-[225px_minmax(0,1fr)]">

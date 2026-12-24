@@ -1,3 +1,6 @@
+import logging
+from fastapi import BackgroundTasks
+from sqlalchemy import func
 from typing import Annotated
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,6 +22,7 @@ from app.schemas.interview_session import InterviewSessionCreate, InterviewSessi
 from app.services.interview_answer import submit_interview_answer
 from app.services.interview_evaluation import evaluate_and_save_answer
 from app.services.interview_question import generate_and_save_followup_question, generate_session_questions
+from app.db.session import SessionLocal
 from app.services.interview_result import get_interview_history, get_interview_result
 from app.services.interview_session import complete_interview_session, create_interview_session
 from app.services.interviewer import generate_interview_question
@@ -27,6 +31,39 @@ router = APIRouter(
     prefix = "/interviews",
     tags = ["Interviews"]
 )
+logger = logging.getLogger(__name__)
+
+
+def run_session_question_generation(session_id: UUID) -> None:
+    import asyncio
+
+    async def generate() -> None:
+        db = SessionLocal()
+        try:
+            session = db.execute(
+                select(InterviewSession).where(InterviewSession.id == session_id)
+            ).scalar_one_or_none()
+            if session is None or session.status != "generating":
+                return
+            await generate_session_questions(db=db, session=session)
+            session = db.execute(
+                select(InterviewSession).where(InterviewSession.id == session_id)
+            ).scalar_one()
+            session.status = "active"
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Question generation failed for session %s", session_id)
+            session = db.execute(
+                select(InterviewSession).where(InterviewSession.id == session_id)
+            ).scalar_one_or_none()
+            if session is not None:
+                session.status = "generation_failed"
+                db.commit()
+        finally:
+            db.close()
+
+    asyncio.run(generate())
 
 @router.post("/generate-question",response_model = InterviewQuestions)
 async def generate_questions(
@@ -62,6 +99,7 @@ async def generate_questions(
                 repository_id = repository.id
             )
         except Exception as error:
+            logger.exception("Interview question generation failed")
             raise HTTPException(
                 status_code = 502,
                 detail = "Failed to generate interview question"
@@ -82,18 +120,21 @@ def create_session(
             request = request
         )
     except ValueError as exc:
-        raise HTTPException(status_code = 404 , detail = str(exc))
+        message = str(exc)
+        status_code = 409 if "index" in message.lower() or "no indexed code" in message.lower() else 404
+        raise HTTPException(status_code=status_code, detail=message)
 
-@router.post("/sessions/{session_id}/questions",response_model = list[InterviewQuestionResponse])
+@router.post("/sessions/{session_id}/questions", status_code=202)
 async def create_session_questions(
     session_id:UUID,
+    background_tasks: BackgroundTasks,
     db:Annotated[Session,Depends(get_db)],
     current_user: User = Depends(get_current_user)
  ):
     session = db.execute(select(InterviewSession).where(
         InterviewSession.id == session_id,
         InterviewSession.user_id == current_user.id
-    )).scalar_one_or_none()
+    ).with_for_update()).scalar_one_or_none()
 
     if session is None:
         raise HTTPException(
@@ -101,17 +142,52 @@ async def create_session_questions(
             detail = "Interview Session not found"
         )
 
-    try:
-        questions = await generate_session_questions(
-            db = db,
-            session = session
+    if session.status == "generating":
+        return {"status": "generating"}
+
+    if session.status == "completed":
+        raise HTTPException(status_code=409, detail="Interview session is already complete")
+
+    question_total = db.execute(
+        select(func.count()).select_from(InterviewQuestion).where(
+            InterviewQuestion.session_id == session_id,
+            InterviewQuestion.parent_question_id.is_(None),
         )
-        return questions
-    except Exception as error:
-        raise HTTPException(
-            status_code = 502,
-            detail = "Failed to generate interview questions for the session"
-        ) from error
+    ).scalar_one()
+    if session.status == "active" and question_total >= session.question_count:
+        return {"status": "ready"}
+
+    session.status = "generating"
+    db.commit()
+    background_tasks.add_task(run_session_question_generation, session_id)
+    return {"status": "generating"}
+
+
+@router.get("/sessions/{session_id}/questions")
+def get_session_questions_status(
+    session_id: UUID,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: User = Depends(get_current_user),
+):
+    session = db.execute(
+        select(InterviewSession).where(
+            InterviewSession.id == session_id,
+            InterviewSession.user_id == current_user.id,
+        )
+    ).scalar_one_or_none()
+    if session is None:
+        raise HTTPException(status_code=404, detail="Interview session not found")
+
+    question_total = db.execute(
+        select(func.count()).select_from(InterviewQuestion).where(
+            InterviewQuestion.session_id == session_id,
+            InterviewQuestion.parent_question_id.is_(None),
+        )
+    ).scalar_one()
+    return {
+        "status": "failed" if session.status == "generation_failed" else "ready" if session.status == "active" and question_total >= session.question_count else "generating",
+        "question_count": question_total,
+    }
 
 @router.post("/questions/{question_id}/answers",response_model = InterviewAnswerResponse,status_code = 201)
 
@@ -158,6 +234,7 @@ async def evaluate_interview_answer(
             detail = "Failed to evaluate interview answer"
         ) from exc
     except Exception as exc:
+        logger.exception("Answer evaluation failed for %s", answer_id)
         raise HTTPException(
             status_code = 502,
             detail = "Failed to evaluate interview answer"
@@ -207,6 +284,7 @@ async def create_followup_question(
             detail="Failed to generate follow-up question",
         ) from exc
     except Exception as exc:
+        logger.exception("Follow-up question generation failed for %s", question_id)
         raise HTTPException(
             status_code=502,
             detail="Failed to generate follow-up question",

@@ -110,7 +110,7 @@ export default function InterviewHistoryPage() {
               {visible.map((session) => (
                 <Link
                   key={session.id}
-                  href={`/interviews/${session.id}/report`}
+                  href={session.status === "generation_failed" ? `/interviews/${session.id}` : `/interviews/${session.id}/report`}
                   className="grid gap-3 px-4 py-4 transition hover:bg-accent/40 sm:grid-cols-[1.5fr_1fr_100px_100px_40px] sm:items-center sm:px-5"
                 >
                   <div className="flex items-center gap-3">

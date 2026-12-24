@@ -12,6 +12,13 @@ export async function apiFetch<T>(
     path:string,
     options:RequestInit = {}
 ):Promise<T>{
+    return (await apiFetchResult<T>(path, options)).data
+}
+
+export async function apiFetchResult<T>(
+    path: string,
+    options: RequestInit = {},
+): Promise<{ data: T; status: number }> {
     const configuredUrl = process.env.BACKEND_URL?.trim()
 
     if(!configuredUrl){
@@ -39,12 +46,26 @@ export async function apiFetch<T>(
     }
 
     let response: Response
+    const timeoutMs = path === "/repositories/sync"
+        ? 15_000
+        : path.includes("/generate-question") || path.includes("/evaluate") || path.includes("/follow-up")
+          ? 120_000
+          : path.includes("github-repositories")
+            ? 90_000
+            : path.includes("/tree")
+              ? 60_000
+              : path.includes("github-installation")
+                ? 30_000
+            : 15_000
     try {
-        response = await fetch(targetUrl, { ...options, headers, cache: "no-store", signal: options.signal ?? AbortSignal.timeout(12_000) })
+        response = await fetch(targetUrl, { ...options, headers, cache: "no-store", signal: options.signal ?? AbortSignal.timeout(timeoutMs) })
     } catch (error) {
-        const cause = error instanceof Error ? (error as Error & { cause?: { code?: string; message?: string } }).cause : undefined
-        const reason = cause?.code || cause?.message || (error instanceof Error ? error.message : "unknown network error")
-        throw new BackendApiError(`Cannot reach the FastAPI backend at ${backendOrigin.origin} (${reason}). Check that the backend is running and that BACKEND_URL points to its listening address.`, 503)
+        if (options.signal?.aborted) throw error
+        console.error("FastAPI connection failed", {
+            path,
+            reason: error instanceof Error ? error.message : "Unknown network error",
+        })
+        throw new BackendApiError("The service is taking longer than expected or is temporarily unavailable. Please try again.", 503)
     }
     if(!response.ok){
         const payload = await response.json().catch(() => null) as { detail?: unknown } | null
@@ -52,5 +73,6 @@ export async function apiFetch<T>(
         throw new BackendApiError(detail, response.status)
     }
 
-    return response.json() as Promise<T>
+    const data = await response.json() as T
+    return { data, status: response.status }
 }

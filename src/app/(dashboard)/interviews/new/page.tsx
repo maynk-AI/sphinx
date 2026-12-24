@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
@@ -15,7 +15,10 @@ import { errorMessage, frontendApi } from "@/lib/frontend-api";
 
 type Repo = {
   id: string;
+  name: string;
   full_name: string;
+  default_branch: string;
+  private: boolean;
   description: string | null;
   language?: string | null;
 };
@@ -29,7 +32,10 @@ export default function NewInterviewPage() {
   const [questionCount, setQuestionCount] = useState(5);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
+  const [startStage, setStartStage] = useState("");
+  const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const workflowController = useRef<AbortController | null>(null);
   useEffect(() => {
     frontendApi<{ repositories: Repo[] }>("/users/github-repositories")
       .then(({ repositories }) => {
@@ -39,45 +45,78 @@ export default function NewInterviewPage() {
       .catch((reason) => setError(errorMessage(reason)))
       .finally(() => setLoading(false));
   }, []);
+  useEffect(() => () => workflowController.current?.abort(), []);
 
   async function startInterview(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!repositoryId) return;
+    workflowController.current?.abort();
+    const controller = new AbortController();
+    workflowController.current = controller;
     setStarting(true);
+    setStartStage("Preparing repository…");
     setError("");
     try {
-      const selectedRepository = repos.find(
-        (repo) => String(repo.id) === repositoryId,
-      );
-      if (!selectedRepository)
-        throw new Error("Choose a repository to continue.");
-      const synced = await frontendApi<{ repository_id: string }>(
-        "/repositories/sync",
-        {
+      let sessionId = pendingSessionId;
+      if (!sessionId) {
+        const selectedRepository = repos.find(
+          (repo) => String(repo.id) === repositoryId,
+        );
+        if (!selectedRepository) throw new Error("Choose a repository to continue.");
+        const synced = await frontendApi<{ repository_id: string }>("/repositories/sync", {
           method: "POST",
+          signal: controller.signal,
           body: JSON.stringify({
             github_repo_id: Number(selectedRepository.id),
+            name: selectedRepository.full_name.split("/").at(-1) ?? selectedRepository.full_name,
+            full_name: selectedRepository.full_name,
+            owner: selectedRepository.full_name.split("/")[0],
+            default_branch: selectedRepository.default_branch,
+            is_private: selectedRepository.private,
+            html_url: `https://github.com/${selectedRepository.full_name}`,
+            description: selectedRepository.description,
           }),
-        },
-      );
-      const session = await frontendApi<{ id: string }>(
-        "/interviews/sessions",
-        {
+        });
+        let syncStatus: "pending" | "processing" | "completed" | "failed" | null = null;
+        for (let attempt = 0; attempt < 120; attempt++) {
+          setStartStage(syncStatus === "processing" ? "Indexing source files…" : "Waiting for synchronization to start…");
+          const status = await frontendApi<{ sync_status: "pending" | "processing" | "completed" | "failed" }>(`/repositories/${synced.repository_id}/sync-status`, { signal: controller.signal });
+          syncStatus = status.sync_status;
+          if (syncStatus === "completed" || syncStatus === "failed") break;
+          await new Promise((resolve) => setTimeout(resolve, Math.min(2000 + attempt * 50, 5000)));
+        }
+        if (syncStatus === "failed") throw new Error("Repository synchronization didn’t finish. Please try again from Repositories.");
+        if (syncStatus !== "completed") throw new Error("Repository indexing is taking longer than expected. Check its status on the Repositories page before trying again.");
+        setStartStage("Creating your interview…");
+        const session = await frontendApi<{ id: string }>("/interviews/sessions", {
           method: "POST",
-          body: JSON.stringify({
-            repository_id: synced.repository_id,
-            difficulty,
-            question_count: questionCount,
-          }),
-        },
-      );
-      await frontendApi(`/interviews/sessions/${session.id}/questions`, {
+          signal: controller.signal,
+          body: JSON.stringify({ repository_id: synced.repository_id, difficulty, question_count: questionCount }),
+        });
+        sessionId = session.id;
+        setPendingSessionId(session.id);
+      }
+      setStartStage("Generating your questions…");
+      await frontendApi(`/interviews/sessions/${sessionId}/questions`, {
         method: "POST",
+        signal: controller.signal,
       });
-      router.push(`/interviews/${session.id}`);
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const status = await frontendApi<{ status: "generating" | "ready" | "failed" }>(`/interviews/sessions/${sessionId}/questions`, { signal: controller.signal });
+        if (status.status === "ready") {
+          router.push(`/interviews/${sessionId}`);
+          return;
+        }
+        if (status.status === "failed") throw new Error("We couldn’t finish generating your questions. Try again to resume.");
+        await new Promise((resolve) => setTimeout(resolve, Math.min(2000 + attempt * 50, 5000)));
+      }
+      throw new Error("Question generation is still running. Try again in a moment to check its progress.");
     } catch (reason) {
-      setError(errorMessage(reason));
-      setStarting(false);
+      if (!controller.signal.aborted) {
+        setError(errorMessage(reason));
+        setStarting(false);
+        setStartStage("");
+      }
     }
   }
 
@@ -122,6 +161,7 @@ export default function NewInterviewPage() {
                   {repos.map((repo) => (
                     <button
                       type="button"
+                      disabled={starting || Boolean(pendingSessionId)}
                       onClick={() => setRepositoryId(repo.id)}
                       key={repo.id}
                       className={`flex items-center gap-3 rounded-lg border p-3.5 text-left transition ${repositoryId === repo.id ? "border-primary/50 bg-primary/[.07]" : "border-border hover:bg-accent/60"}`}
@@ -133,7 +173,7 @@ export default function NewInterviewPage() {
                         <p className="truncate text-xs font-semibold">
                           {repo.full_name}
                         </p>
-                        <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                        <p title={repo.description || undefined} className="mt-1 w-full truncate text-[11px] text-muted-foreground">
                           {repo.description || repo.language || "Repository"}
                         </p>
                       </div>
@@ -176,6 +216,7 @@ export default function NewInterviewPage() {
                 {(["easy", "hard"] as const).map((item) => (
                   <button
                     type="button"
+                    disabled={starting || Boolean(pendingSessionId)}
                     key={item}
                     onClick={() => setDifficulty(item)}
                     className={`rounded-lg border p-3.5 text-left transition ${difficulty === item ? "border-primary/50 bg-primary/[.07]" : "border-border hover:bg-accent/60"}`}
@@ -209,6 +250,7 @@ export default function NewInterviewPage() {
               {counts.map((count) => (
                 <button
                   type="button"
+                  disabled={starting || Boolean(pendingSessionId)}
                   key={count}
                   onClick={() => setQuestionCount(count)}
                   className={`h-10 rounded-lg border text-xs font-semibold transition ${questionCount === count ? "border-primary/50 bg-primary/[.1] text-primary" : "border-border text-muted-foreground hover:bg-accent"}`}
@@ -235,12 +277,10 @@ export default function NewInterviewPage() {
               </div>
             </div>
             {error && (
-              <p
-                role="alert"
-                className="mt-4 rounded-lg border border-danger-border bg-danger-surface p-3 text-xs text-danger-foreground"
-              >
-                {error}
-              </p>
+              <div role="alert" className="mt-4 rounded-lg border border-danger-border bg-danger-surface p-3 text-xs text-danger-foreground">
+                <p>{error}</p>
+                {error.includes("GitHub account isn’t connected") && <a href="/repositories" className="mt-2 inline-block font-semibold underline">Open Repositories</a>}
+              </div>
             )}
             <button
               disabled={loading || starting || !repositoryId}
@@ -248,8 +288,7 @@ export default function NewInterviewPage() {
             >
               {starting ? (
                 <>
-                  <LoaderCircle className="size-4 animate-spin" /> Preparing
-                  your interview…
+                  <LoaderCircle className="size-4 shrink-0 animate-spin" /> <span className="truncate">{startStage || "Preparing your interview…"}</span>
                 </>
               ) : (
                 <>

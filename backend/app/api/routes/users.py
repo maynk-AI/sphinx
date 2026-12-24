@@ -1,4 +1,5 @@
 
+import logging
 from typing import Annotated
 from app.services.github import get_installation_repositories
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,6 +18,7 @@ router = APIRouter(
     prefix="/users",
     tags=["Users"]
 )
+logger = logging.getLogger(__name__)
 
 
 @router.post("/sync")
@@ -72,7 +74,6 @@ async def save_github_installation(
     user_id: Annotated[str, Depends(get_current_identity)],
     db: Annotated[Session, Depends(get_db)]
 ):
-    # Find the authenticated SPHINX user
     user_statement = select(User).where(
         User.auth_subject == user_id
     )
@@ -85,12 +86,14 @@ async def save_github_installation(
             detail="User not found"
         )
 
-    # Verify installation directly with GitHub
+    user_record_id = user.id
+    db.commit()
     try:
         github_data = await get_github_installation(
             installation.installation_id
         )
     except Exception:
+        logger.exception("GitHub installation verification failed")
         raise HTTPException(
             status_code=400,
             detail="Unable to verify GitHub installation"
@@ -104,7 +107,6 @@ async def save_github_installation(
             detail="Invalid GitHub installation details"
         )
 
-    # Find existing installation
     statement = select(GitHubInstallation).where(
         GitHubInstallation.installation_id == installation.installation_id
     )
@@ -112,7 +114,7 @@ async def save_github_installation(
     existing = db.execute(statement).scalar_one_or_none()
 
     if existing:
-        if existing.user_id != user.id:
+        if existing.user_id != user_record_id:
             raise HTTPException(
                 status_code=409,
                 detail="Installation belongs to another user"
@@ -123,7 +125,7 @@ async def save_github_installation(
 
     else:
         new_installation = GitHubInstallation(
-            user_id=user.id,
+            user_id=user_record_id,
             installation_id=installation.installation_id,
             account_login=account["login"],
             account_type=account["type"]
@@ -167,8 +169,10 @@ async def get_user_github_repositories(
             detail="GitHub account not connected"
         )
 
+    installation_id = installation.installation_id
+    db.commit()
     repositories = await get_installation_repositories(
-        installation.installation_id
+        installation_id
     )
 
     return {
