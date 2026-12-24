@@ -8,7 +8,8 @@ class Settings(BaseSettings):
     direct_url:str
     service_token_secret: str
     github_app_id: str
-    github_app_private_key_path: str
+    github_app_private_key_path: str | None = None
+    github_app_private_key: str | None = None
 
     gemini_api_key: str
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
