@@ -1,10 +1,18 @@
 
 from app.core.config import settings
 from app.db.base import Base
-from app.models import User
-
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+
+from app.models import User
+from app.models.github_installation import GitHubInstallation
+from app.models.repository import Repository
+from app.models.repository_file import RepositoryFile
+from app.models.code_chunk import CodeChunk
+from app.models.interview_session import InterviewSession
+from app.models.interview_question import InterviewQuestion
+from app.models.interview_answer import InterviewAnswer
+from app.models.interview_evaluation import InterviewEvaluation
 
 config = context.config
 
@@ -31,8 +39,13 @@ def run_migrations_offline():
 
 
 def run_migrations_online():
+    section = config.get_section(config.config_ini_section)
+
+    if section is None:
+        raise RuntimeError("Alembic configuration section not found")
+
     connectable = engine_from_config(
-        config.get_section(config.config_ini_section),
+        section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
