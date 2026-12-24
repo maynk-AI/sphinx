@@ -134,6 +134,7 @@ async def get_repository_file_content(
     file_path:str,
     branch:str,
     access_token:str | None = None,
+    client: httpx.AsyncClient | None = None,
     )-> str:
 
     if access_token is None:
@@ -153,21 +154,29 @@ async def get_repository_file_content(
         "X-GitHub-Api-Version":"2022-11-28"
     }
 
-    async with httpx.AsyncClient() as client:
+    if client is None:
+        async with httpx.AsyncClient() as new_client:
+            response = await new_client.get(
+                url,
+                headers=headers,
+                params={"ref": branch},
+                timeout=30.0,
+            )
+    else:
         response = await client.get(
             url,
-            headers = headers,
-            params = {"ref":branch},
-            timeout = 30.0
+            headers=headers,
+            params={"ref": branch},
+            timeout=30.0,
         )
 
-        response.raise_for_status()
+    response.raise_for_status()
 
-        data = response.json()
+    data = response.json()
 
-        if data.get("encoding") != "base64":
-            raise ValueError("Unsupported file encoding")
+    if data.get("encoding") != "base64":
+        raise ValueError("Unsupported file encoding")
 
-        content = base64.b64decode(data["content"]).decode("utf-8")
+    content = base64.b64decode(data["content"]).decode("utf-8")
 
-        return content
+    return content

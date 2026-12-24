@@ -1,4 +1,4 @@
-
+import httpx
 import os
 from uuid import UUID
 
@@ -83,94 +83,98 @@ async def process_and_store_repository(
     owner: str,
     repo: str,
     branch: str,
- ) -> int:
+) -> int:
 
     installation_token = await create_installation_token(installation_id)
     access_token = installation_token["token"]
 
-    tree_data = await get_repository_tree(
-        installation_id,
-        owner,
-        repo,
-        branch,
-        access_token=access_token,
-    )
+    async with httpx.AsyncClient(timeout=30.0) as client:
 
-    if tree_data.get("truncated"):
-        raise ValueError("GitHub returned an incomplete repository tree")
-
-    filtered_files = filter_repository_files(tree_data["tree"])
-
-    current_paths = {
-        file["path"] for file in filtered_files
-    }
-
-    stored_files = db.execute(
-        select(RepositoryFile).where(
-            RepositoryFile.repository_id == repository_id
-        )
-    ).scalars().all()
-
-    for stored_file in stored_files:
-        if stored_file.file_path not in current_paths:
-            db.execute(
-                delete(CodeChunk).where(
-                    CodeChunk.repository_file_id == stored_file.id
-                )
-            )
-            db.delete(stored_file)
-    total_chunks = 0
-
-    for file in filtered_files:
-
-        statement = select(RepositoryFile).where(
-            RepositoryFile.repository_id == repository_id,
-            RepositoryFile.file_path == file["path"],
+        tree_data = await get_repository_tree(
+            installation_id,
+            owner,
+            repo,
+            branch,
+            access_token=access_token,
         )
 
-        existing_file = db.execute(statement).scalar_one_or_none()
+        if tree_data.get("truncated"):
+            raise ValueError("GitHub returned an incomplete repository tree")
 
-        if existing_file is not None and existing_file.sha == file["sha"]:
-            chunk_count = db.execute(
-                select(func.count())
-                .select_from(CodeChunk)
-                .where(
-                    CodeChunk.repository_file_id == existing_file.id
-                )
-            ).scalar_one()
+        filtered_files = filter_repository_files(tree_data["tree"])
 
-            total_chunks += chunk_count
-            continue
-
-        try:
-            content = await get_repository_file_content(
-                installation_id,
-                owner,
-                repo,
-                file["path"],
-                branch,
-                access_token=access_token,
-            )
-        except (UnicodeDecodeError, ValueError):
-            continue
-
-        parsed_file = parse_source_file(file["path"], content)
-        chunks = chunk_parsed_file(parsed_file)
-
-        file_data = {
-            "path": file["path"],
-            "language": parsed_file["language"],
-            "sha": file["sha"],
-            "size": file.get("size"),
+        current_paths = {
+            file["path"] for file in filtered_files
         }
 
-        save_repository_file(
-            db,
-            repository_id,
-            file_data,
-            chunks,
-        )
+        stored_files = db.execute(
+            select(RepositoryFile).where(
+                RepositoryFile.repository_id == repository_id
+            )
+        ).scalars().all()
 
-        total_chunks += len(chunks)
+        for stored_file in stored_files:
+            if stored_file.file_path not in current_paths:
+                db.execute(
+                    delete(CodeChunk).where(
+                        CodeChunk.repository_file_id == stored_file.id
+                    )
+                )
+                db.delete(stored_file)
 
-    return total_chunks
+        total_chunks = 0
+
+        for file in filtered_files:
+
+            statement = select(RepositoryFile).where(
+                RepositoryFile.repository_id == repository_id,
+                RepositoryFile.file_path == file["path"],
+            )
+
+            existing_file = db.execute(statement).scalar_one_or_none()
+
+            if existing_file is not None and existing_file.sha == file["sha"]:
+                chunk_count = db.execute(
+                    select(func.count())
+                    .select_from(CodeChunk)
+                    .where(
+                        CodeChunk.repository_file_id == existing_file.id
+                    )
+                ).scalar_one()
+
+                total_chunks += chunk_count
+                continue
+
+            try:
+                content = await get_repository_file_content(
+                    installation_id,
+                    owner,
+                    repo,
+                    file["path"],
+                    branch,
+                    access_token=access_token,
+                    client=client,
+                )
+            except (UnicodeDecodeError, ValueError):
+                continue
+
+            parsed_file = parse_source_file(file["path"], content)
+            chunks = chunk_parsed_file(parsed_file)
+
+            file_data = {
+                "path": file["path"],
+                "language": parsed_file["language"],
+                "sha": file["sha"],
+                "size": file.get("size"),
+            }
+
+            save_repository_file(
+                db,
+                repository_id,
+                file_data,
+                chunks,
+            )
+
+            total_chunks += len(chunks)
+
+        return total_chunks
