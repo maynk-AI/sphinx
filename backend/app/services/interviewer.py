@@ -9,7 +9,7 @@ from app.schemas.interview import (
     InterviewQuestions,
     QuestionCategory,
 )
-from app.services.ai_client import generate_completion
+from app.services.ai_client import generate_validated_completion
 from app.services.chunk_retrieval import get_repository_chunks
 from app.services.prompt_builder import build_followup_prompt, build_question_prompt
 from app.services.relevant_chunk_selector import select_relevant_chunks
@@ -63,9 +63,7 @@ async def generate_interview_question(
     )
 
     db.commit()
-    ai_response = await generate_completion(messages)
-
-    question = InterviewQuestions.model_validate_json(ai_response)
+    question = await generate_validated_completion(messages, InterviewQuestions)
 
     if not question.question.strip():
         raise ValueError("AI generated an empty question")
@@ -139,9 +137,7 @@ async def generate_followup_question(
     )
 
     db.commit()
-    ai_response = await generate_completion(messages)
-
-    question = InterviewQuestions.model_validate_json(ai_response)
+    question = await generate_validated_completion(messages, InterviewQuestions)
 
     if not question.question.strip():
         raise ValueError("AI generated an empty follow-up question")

@@ -157,6 +157,13 @@ Use your own credentials and configuration values. Never commit these files or s
 
 The frontend and backend must use the same `SERVICE_TOKEN_SECRET`.
 
+In the GitHub App settings, set the **Setup URL** to the deployed SPHINX
+`/github/callback` route and enable **Redirect on update**. SPHINX saves the
+installation-to-user association only after GitHub redirects to this route
+with a valid `state` and `installation_id`. The GitHub installation settings
+page by itself does not create that association. Keep the GitHub App's
+permissions unchanged when configuring this URL.
+
 ### 5. Run database migrations
 
 From the backend directory:

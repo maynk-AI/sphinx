@@ -109,7 +109,10 @@ async def _run_repository_sync(
             total_chunks,
         )
 
-    except Exception as exc:
+    except (KeyboardInterrupt, SystemExit):
+        raise
+
+    except BaseException as exc:
         db.rollback()
 
         logger.exception(

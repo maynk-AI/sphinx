@@ -1,6 +1,14 @@
+import threading
+
 from tree_sitter_language_pack import Pack , detect_language_from_path
 
-pack = Pack.new()
+_local = threading.local()
+
+
+def get_pack():
+    if not hasattr(_local, "pack"):
+        _local.pack = Pack.new()
+    return _local.pack
 
 def parse_source_file(
     file_path:str,
@@ -17,7 +25,7 @@ def parse_source_file(
             "has_errors":False
         }
 
-    parser = pack.parser(language)
+    parser = get_pack().parser(language)
 
     source_bytes = content.encode("utf-8")
 

@@ -37,6 +37,35 @@ def get_current_identity(
             detail="Invalid or expired authentication token"
         )
 
+def get_current_github_identity(
+    credentials:Annotated[HTTPAuthorizationCredentials,Depends(bearer_schema)],
+) -> tuple[str, str | None]:
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            settings.service_token_secret,
+            algorithms=["HS256"],
+            issuer="sphinx-web",
+            audience="sphinx-api",
+            options={"require":["sub","exp","iss","aud"]},
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token",
+        )
+
+    github_id = payload.get("github_id")
+    github_login = payload.get("github_login")
+    if not isinstance(github_id, str) or not github_id.isdigit():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="GitHub account identity is unavailable. Please sign in again.",
+        )
+    if github_login is not None and not isinstance(github_login, str):
+        github_login = None
+    return github_id, github_login
+
 def get_current_user(
     user_id:Annotated[str,Depends(get_current_identity)],
     db:Annotated[Session,Depends(get_db)]

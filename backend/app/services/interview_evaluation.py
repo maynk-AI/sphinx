@@ -9,7 +9,7 @@ from app.models.interview_evaluation import InterviewEvaluation
 from app.models.interview_question import InterviewQuestion
 from app.models.interview_session import InterviewSession
 from app.schemas.interview_evaluation import CriterionResult, InterviewEvaluationGenerated
-from app.services.ai_client import generate_completion
+from app.services.ai_client import generate_validated_completion
 from app.services.prompt_builder import build_evaluation_prompt
 from datetime import datetime, timezone
 
@@ -49,9 +49,7 @@ async def evaluate_answer(
         code_evidence = code_evidence
     )
 
-    ai_response = await generate_completion(messages)
-
-    evaluation = InterviewEvaluationGenerated.model_validate_json(ai_response)
+    evaluation = await generate_validated_completion(messages, InterviewEvaluationGenerated)
 
     if len(evaluation.criteria_results) != len(rubric):
         raise ValueError("AI returned an incorrect number of evaluation criteria")

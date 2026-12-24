@@ -184,8 +184,16 @@ def get_session_questions_status(
             InterviewQuestion.parent_question_id.is_(None),
         )
     ).scalar_one()
+    if session.status == "completed" or (
+        session.status == "active" and question_total >= session.question_count
+    ):
+        state = "ready"
+    elif session.status == "generating":
+        state = "generating"
+    else:
+        state = "failed"
     return {
-        "status": "failed" if session.status == "generation_failed" else "ready" if session.status == "active" and question_total >= session.question_count else "generating",
+        "status": state,
         "question_count": question_total,
     }
 

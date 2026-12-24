@@ -15,7 +15,7 @@ class InterviewSessionResponse(BaseModel):
     status:str
     difficulty:str
     question_count:int
-    overall_score: int | None
+    overall_score: float | None
     started_at:datetime
     completed_at:datetime | None
 

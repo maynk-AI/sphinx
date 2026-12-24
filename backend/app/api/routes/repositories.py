@@ -125,7 +125,9 @@ async def sync_repository(
     should_schedule = True
     try:
         if repository is not None:
-            if repository.sync_status in ("pending", "processing"):
+            if repository.sync_status in ("pending", "processing") or (
+                repository.sync_status == "completed" and not selection.force
+            ):
                 should_schedule = False
         else:
             repository = Repository(**repository_data)

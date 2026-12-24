@@ -10,8 +10,8 @@ if (!secret) {
 
 const secretKey = new TextEncoder().encode(secret)
 
-export async function createServiceToken(userId:string){
-    const token = await new SignJWT({})
+export async function createServiceToken(userId:string, githubId?:string, githubLogin?:string | null){
+    const token = await new SignJWT({ github_id: githubId, github_login: githubLogin })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
     .setIssuer("sphinx-web")
@@ -30,6 +30,6 @@ export async function getServiceToken(){
         throw new Error("Unauthenticated")
     }
 
-    return createServiceToken(session.user.id)
+    return createServiceToken(session.user.id, session.user.githubId, session.user.githubLogin)
 
 }

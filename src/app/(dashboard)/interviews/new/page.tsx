@@ -37,10 +37,18 @@ export default function NewInterviewPage() {
   const [error, setError] = useState("");
   const workflowController = useRef<AbortController | null>(null);
   useEffect(() => {
-    frontendApi<{ repositories: Repo[] }>("/users/github-repositories")
+    frontendApi<{ repositories: Array<Omit<Repo, "id"> & { id: number }> }>(
+      "/users/github-repositories",
+    )
       .then(({ repositories }) => {
-        setRepos(repositories);
-        if (repositories[0]) setRepositoryId(String(repositories[0].id));
+        const normalizedRepositories = repositories.map((repo) => ({
+          ...repo,
+          id: String(repo.id),
+        }));
+        setRepos(normalizedRepositories);
+        if (normalizedRepositories[0]) {
+          setRepositoryId(normalizedRepositories[0].id);
+        }
       })
       .catch((reason) => setError(errorMessage(reason)))
       .finally(() => setLoading(false));
@@ -104,6 +112,9 @@ export default function NewInterviewPage() {
       for (let attempt = 0; attempt < 120; attempt++) {
         const status = await frontendApi<{ status: "generating" | "ready" | "failed" }>(`/interviews/sessions/${sessionId}/questions`, { signal: controller.signal });
         if (status.status === "ready") {
+          setStarting(false);
+          setStartStage("");
+          setPendingSessionId(null);
           router.push(`/interviews/${sessionId}`);
           return;
         }
@@ -112,10 +123,10 @@ export default function NewInterviewPage() {
       }
       throw new Error("Question generation is still running. Try again in a moment to check its progress.");
     } catch (reason) {
+      setStarting(false);
+      setStartStage("");
       if (!controller.signal.aborted) {
         setError(errorMessage(reason));
-        setStarting(false);
-        setStartStage("");
       }
     }
   }
@@ -279,7 +290,7 @@ export default function NewInterviewPage() {
             {error && (
               <div role="alert" className="mt-4 rounded-lg border border-danger-border bg-danger-surface p-3 text-xs text-danger-foreground">
                 <p>{error}</p>
-                {error.includes("GitHub account isn’t connected") && <a href="/repositories" className="mt-2 inline-block font-semibold underline">Open Repositories</a>}
+                {error.includes("installation") && <a href="/repositories" className="mt-2 inline-block font-semibold underline">Open Repositories</a>}
               </div>
             )}
             <button

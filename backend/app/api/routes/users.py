@@ -1,24 +1,95 @@
 
 import logging
 from typing import Annotated
-from app.services.github import get_installation_repositories
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_identity, get_current_user
+from app.core.security import (
+    get_current_github_identity,
+    get_current_identity,
+    get_current_user,
+)
 from app.db.session import get_db
 from app.models.github_installation import GitHubInstallation
 from app.models.user import User
 from app.schemas.github import GitHubInstallationRequest
 from app.schemas.user import UserSyncRequest
-from app.services.github import get_github_installation
+from app.services.github import (
+    get_github_installation,
+    get_installation_repositories,
+    get_user_account_installation,
+)
 
 router = APIRouter(
     prefix="/users",
     tags=["Users"]
 )
 logger = logging.getLogger(__name__)
+
+
+async def resolve_installation(
+    db: Session,
+    user_id,
+    github_account_id: str,
+) -> GitHubInstallation:
+    installation = db.execute(
+        select(GitHubInstallation).where(
+            GitHubInstallation.user_id == user_id
+        )
+    ).scalar_one_or_none()
+
+    if installation is not None:
+        if installation.account_type != "User":
+            return installation
+        try:
+            data = await get_github_installation(installation.installation_id)
+            if str((data.get("account") or {}).get("id")) == github_account_id:
+                return installation
+        except Exception:
+            logger.warning("Stored installation failed verification", exc_info=True)
+
+    try:
+        found = await get_user_account_installation(github_account_id)
+    except Exception as error:
+        logger.exception("GitHub installation recovery failed")
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to check the GitHub App connection right now",
+        ) from error
+
+    if found is None:
+        raise HTTPException(status_code=404, detail="GitHub account not connected")
+
+    account = found.get("account") or {}
+    if account.get("type") != "User" or str(account.get("id")) != github_account_id:
+        raise HTTPException(status_code=403, detail="GitHub installation ownership could not be verified")
+
+    if installation is None:
+        installation = GitHubInstallation(
+            user_id=user_id,
+            installation_id=found["id"],
+            account_login=account["login"],
+            account_type=account["type"],
+        )
+        db.add(installation)
+    else:
+        installation.installation_id = found["id"]
+        installation.account_login = account["login"]
+        installation.account_type = account["type"]
+
+    try:
+        db.commit()
+        db.refresh(installation)
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="This GitHub installation is already linked to another account",
+        ) from error
+
+    return installation
 
 
 @router.post("/sync")
@@ -72,6 +143,7 @@ def get_me(
 async def save_github_installation(
     installation: GitHubInstallationRequest,
     user_id: Annotated[str, Depends(get_current_identity)],
+    github_identity: Annotated[tuple[str, str | None], Depends(get_current_github_identity)],
     db: Annotated[Session, Depends(get_db)]
 ):
     user_statement = select(User).where(
@@ -107,31 +179,53 @@ async def save_github_installation(
             detail="Invalid GitHub installation details"
         )
 
+    github_account_id, _ = github_identity
+
     statement = select(GitHubInstallation).where(
         GitHubInstallation.installation_id == installation.installation_id
     )
 
-    existing = db.execute(statement).scalar_one_or_none()
+    install_owner = db.execute(statement).scalar_one_or_none()
+    if install_owner is not None and install_owner.user_id != user_record_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Installation belongs to another user",
+        )
 
-    if existing:
-        if existing.user_id != user_record_id:
+    user_installation = db.execute(
+        select(GitHubInstallation).where(
+            GitHubInstallation.user_id == user_record_id
+        )
+    ).scalar_one_or_none()
+
+    if account.get("type") == "User":
+        if str(account.get("id")) != github_account_id:
             raise HTTPException(
-                status_code=409,
-                detail="Installation belongs to another user"
+                status_code=403,
+                detail="This GitHub installation could not be verified as belonging to your account",
             )
+    elif (
+        user_installation is None
+        or user_installation.account_type != account.get("type")
+        or user_installation.account_login.casefold() != account["login"].casefold()
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Organization installations cannot be linked without an existing verified connection",
+        )
 
-        existing.account_login = account["login"]
-        existing.account_type = account["type"]
-
-    else:
-        new_installation = GitHubInstallation(
+    if user_installation is None:
+        user_installation = GitHubInstallation(
             user_id=user_record_id,
             installation_id=installation.installation_id,
             account_login=account["login"],
-            account_type=account["type"]
+            account_type=account["type"],
         )
-
-        db.add(new_installation)
+        db.add(user_installation)
+    else:
+        user_installation.installation_id = installation.installation_id
+        user_installation.account_login = account["login"]
+        user_installation.account_type = account["type"]
 
     db.commit()
 
@@ -141,40 +235,20 @@ async def save_github_installation(
 @router.get("/github-repositories")
 async def get_user_github_repositories(
     user_id: Annotated[str, Depends(get_current_identity)],
+    github_identity: Annotated[tuple[str, str | None], Depends(get_current_github_identity)],
     db: Annotated[Session, Depends(get_db)]
 ):
-    statement = select(User).where(
-        User.auth_subject == user_id
-    )
-
-    user = db.execute(statement).scalar_one_or_none()
-
-    if user is None:
-        raise HTTPException(
-            status_code=401,
-            detail="User not found"
-        )
-
-    installation_statement = select(GitHubInstallation).where(
-        GitHubInstallation.user_id == user.id
-    )
-
-    installation = db.execute(
-        installation_statement
+    user = db.execute(
+        select(User).where(User.auth_subject == user_id)
     ).scalar_one_or_none()
 
-    if installation is None:
-        raise HTTPException(
-            status_code=404,
-            detail="GitHub account not connected"
-        )
+    if user is None:
+        raise HTTPException(status_code=401, detail="User not found")
 
+    github_account_id, _ = github_identity
+    installation = await resolve_installation(db, user.id, github_account_id)
     installation_id = installation.installation_id
     db.commit()
-    repositories = await get_installation_repositories(
-        installation_id
-    )
+    repositories = await get_installation_repositories(installation_id)
 
-    return {
-        "repositories": repositories
-    }
+    return {"repositories": repositories}

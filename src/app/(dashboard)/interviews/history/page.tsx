@@ -110,7 +110,7 @@ export default function InterviewHistoryPage() {
               {visible.map((session) => (
                 <Link
                   key={session.id}
-                  href={session.status === "generation_failed" ? `/interviews/${session.id}` : `/interviews/${session.id}/report`}
+                  href={session.status === "completed" ? `/interviews/${session.id}/report` : `/interviews/${session.id}`}
                   className="grid gap-3 px-4 py-4 transition hover:bg-accent/40 sm:grid-cols-[1.5fr_1fr_100px_100px_40px] sm:items-center sm:px-5"
                 >
                   <div className="flex items-center gap-3">
@@ -145,7 +145,7 @@ export default function InterviewHistoryPage() {
                   <span className="text-[11px] font-medium">
                     {session.overall_score === null
                       ? "—"
-                      : `${session.overall_score}%`}
+                      : `${Math.round(session.overall_score)}%`}
                   </span>
                   <ArrowRight className="hidden size-4 text-muted-foreground sm:block" />
                 </Link>

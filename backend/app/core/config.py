@@ -10,8 +10,9 @@ class Settings(BaseSettings):
     github_app_id: str
     github_app_private_key_path: str
 
-    hf_token: str
-    sphinx_model: str
+    gemini_api_key: str
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    gemini_model: str = "gemini-3.8-flash"
 
     model_config = SettingsConfigDict(
         env_file = BACKEND_ROOT / ".env",

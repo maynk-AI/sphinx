@@ -27,7 +27,8 @@ class GitHubInstallation(Base):
         Uuid,
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
-        index=True
+        index=True,
+        unique=True,
     )
 
     installation_id: Mapped[int] = mapped_column(

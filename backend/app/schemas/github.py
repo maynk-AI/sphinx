@@ -4,6 +4,7 @@ class GitHubInstallationRequest(BaseModel):
     installation_id: int
 
 class RepositorySelectionRequest(BaseModel):
+    force: bool = False
     github_repo_id: int = Field(gt=0)
     name: str = Field(min_length=1, max_length=255)
     full_name: str = Field(min_length=3, max_length=512)

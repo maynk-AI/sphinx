@@ -96,7 +96,7 @@ export interface InterviewHistory {
 function getErrorMessage(status: number, path: string): string {
   if (status === 401) return "Your session has expired. Please sign in again.";
   if (status === 403) return "You don’t have access to this item.";
-  if (status === 404 && path === "/users/github-repositories") return "Your GitHub account isn’t connected. Open Repositories to connect it.";
+  if (status === 404 && path === "/users/github-repositories") return "SPHINX hasn’t linked your GitHub App installation yet. Open Repositories and choose Connect GitHub to finish setup.";
   if (status === 404) return "The requested item could not be found.";
   if (status === 409) return "This action is already underway or is not available right now.";
   if (status === 422) return "Some information is missing or invalid. Check your choices and try again.";
@@ -143,7 +143,10 @@ export async function frontendApi<T>(
   }
 
   if (!response.ok) {
-    throw new Error(getErrorMessage(response.status, path));
+    const detail = (data as { detail?: unknown } | null)?.detail;
+    const useOwn = response.status >= 500 || typeof detail !== "string" ||
+      (path === "/users/github-repositories" && response.status === 404);
+    throw new Error(useOwn ? getErrorMessage(response.status, path) : detail);
   }
 
   return data as T;

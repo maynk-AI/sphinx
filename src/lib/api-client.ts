@@ -46,7 +46,9 @@ export async function apiFetchResult<T>(
     }
 
     let response: Response
-    const timeoutMs = path === "/repositories/sync"
+    const timeoutMs = path === "/users/sync" || path === "/users/github-installation"
+        ? 70_000
+        : path === "/repositories/sync"
         ? 15_000
         : path.includes("/generate-question") || path.includes("/evaluate") || path.includes("/follow-up")
           ? 120_000

@@ -44,6 +44,7 @@ export default function InterviewWorkspacePage() {
         `/interviews/sessions/${sessionId}/results`,
       );
       if (sequence === loadSequence.current) setResult(data);
+      return data;
     } catch (reason) {
       if (sequence === loadSequence.current) setError(errorMessage(reason));
     } finally {
@@ -60,6 +61,11 @@ export default function InterviewWorkspacePage() {
   const completed = questions.filter(
     (item) => item.evaluation?.status === "completed",
   ).length;
+  const mainCount = questions.filter(
+    (item) => !item.question.parent_question_id,
+  ).length;
+  const needsGeneration = !!result && result.session.status !== "completed" &&
+    (result.session.status === "generation_failed" || mainCount < result.session.question_count);
 
   async function submitAnswer(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,6 +96,7 @@ export default function InterviewWorkspacePage() {
       setAnswer("");
       await load();
     } catch (reason) {
+      await load();
       setError(errorMessage(reason));
     } finally {
       setWorking(false);
@@ -105,8 +112,11 @@ export default function InterviewWorkspacePage() {
         `/interviews/questions/${current.question.id}/follow-up`,
         { method: "POST" },
       );
-      await load();
-      setIndex(questions.length);
+      const data = await load();
+      const next = data?.questions.findIndex(
+        (item) => item.question.parent_question_id === current.question.id,
+      ) ?? -1;
+      if (next >= 0) setIndex(next);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -121,6 +131,7 @@ export default function InterviewWorkspacePage() {
       await frontendApi(`/interviews/sessions/${sessionId}/complete`, {
         method: "POST",
       });
+      setWorking(false);
       router.push(`/interviews/${sessionId}/report`);
     } catch (reason) {
       setError(errorMessage(reason));
@@ -152,10 +163,8 @@ export default function InterviewWorkspacePage() {
     } catch (reason) {
       if (!controller.signal.aborted) setError(errorMessage(reason));
     } finally {
-      if (!controller.signal.aborted) {
-        retryController.current = null;
-        setWorking(false);
-      }
+      retryController.current = null;
+      setWorking(false);
     }
   }
 
@@ -189,9 +198,9 @@ export default function InterviewWorkspacePage() {
             <div className="h-56 animate-pulse rounded-xl bg-muted" />
             <div className="h-[480px] animate-pulse rounded-xl bg-muted" />
           </div>
-        ) : !result || !current || result.session.status === "generation_failed" ? (
+        ) : !result || !current || needsGeneration ? (
           <div className="mx-auto mt-16 max-w-md rounded-xl border border-border bg-card p-8 text-center">
-            {result?.session.status === "generation_failed" ? (
+            {needsGeneration ? (
               <>
                 <LoaderCircle className={`mx-auto size-7 text-muted-foreground ${working ? "animate-spin" : ""}`} />
                 <h2 className="mt-4 font-semibold">Question generation needs another try</h2>
@@ -387,7 +396,8 @@ export default function InterviewWorkspacePage() {
                     <button
                       onClick={addFollowup}
                       disabled={
-                        working || !!current.question.parent_question_id
+                        working || !!current.question.parent_question_id ||
+                        questions.some((item) => item.question.parent_question_id === current.question.id)
                       }
                       className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-medium hover:bg-accent disabled:opacity-40"
                     >

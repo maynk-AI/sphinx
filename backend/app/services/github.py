@@ -30,6 +30,37 @@ async def get_github_installation(installation_id: int) -> dict:
 
         return response.json()
 
+async def get_user_account_installation(github_account_id: str) -> dict | None:
+    app_token = create_github_app_token()
+    headers = {
+        "Authorization": f"Bearer {app_token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    url = "https://api.github.com/app/installations"
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=5.0)) as client:
+        page = 1
+        while True:
+            response = await client.get(
+                url,
+                headers=headers,
+                params={"per_page": 100, "page": page},
+            )
+            if response.status_code == 404:
+                return None
+            response.raise_for_status()
+            installations = response.json()
+            for installation in installations:
+                account = installation.get("account") or {}
+                if (
+                    account.get("type") == "User"
+                    and str(account.get("id")) == github_account_id
+                ):
+                    return installation
+            if len(installations) < 100:
+                return None
+            page += 1
+
 async def create_installation_token(installation_id: int) -> dict:
     app_token = create_github_app_token()
 

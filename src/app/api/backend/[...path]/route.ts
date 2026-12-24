@@ -14,7 +14,9 @@ async function forward(request: NextRequest, context: Context) {
   } catch (error) {
     const status = error instanceof BackendApiError ? error.status : /Unauthenticated/.test(error instanceof Error ? error.message : "") ? 401 : 502;
     const detail = status === 401 ? "Your session has expired. Please sign in again." : status === 404 ? "The requested item could not be found." : status === 409 ? "This action is already in progress or is not available right now." : status === 503 ? "The service is temporarily unavailable. Please try again." : "We couldn’t complete that request. Please try again.";
-    return NextResponse.json({ detail }, { status });
+    console.error("Backend proxy failed", endpoint, status, error);
+    const message = error instanceof BackendApiError && status < 500 ? error.message : detail;
+    return NextResponse.json({ detail: message }, { status });
   }
 }
 

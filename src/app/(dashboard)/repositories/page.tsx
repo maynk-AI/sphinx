@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import {
   ArrowRight,
   Check,
@@ -101,6 +100,7 @@ async function syncRepository(repo: GitHubRepo) {
         method: "POST",
         signal: controller.signal,
         body: JSON.stringify({
+          force: true,
           github_repo_id: repo.id,
           name: repo.name,
           full_name: repo.full_name,
@@ -154,11 +154,9 @@ async function syncRepository(repo: GitHubRepo) {
   } catch (reason) {
     if (!controller.signal.aborted) setError(errorMessage(reason));
   } finally {
-    if (!controller.signal.aborted) {
-      syncController.current = null;
-      setSyncing(null);
-      setSyncStage("");
-    }
+    syncController.current = null;
+    setSyncing(null);
+    setSyncStage("");
   }
 }
 
@@ -181,10 +179,10 @@ async function syncRepository(repo: GitHubRepo) {
             </p>
           </div>
           <a
-            href="/github/install"
+            href="/github/install?manage=1"
             className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground transition hover:brightness-110"
           >
-            <GitBranch className="size-4" /> Connect GitHub
+            <GitBranch className="size-4" /> Manage GitHub access
           </a>
         </div>
         <div className="mt-8 rounded-xl border border-border bg-card">
@@ -213,12 +211,12 @@ async function syncRepository(repo: GitHubRepo) {
               <span>{error}</span>
               {error.toLowerCase().includes("installation") ||
               error.toLowerCase().includes("connected") || error.toLowerCase().includes("github account") ? (
-                <Link
+                <a
                   href="/github/install"
                   className="shrink-0 font-semibold text-danger"
                 >
                   Connect GitHub →
-                </Link>
+                </a>
               ) : (
                 <button
                   onClick={load}

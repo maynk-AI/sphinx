@@ -10,15 +10,10 @@ export async function GET(request: NextRequest) {
         return NextResponse.redirect(new URL("/", request.url))
     }
 
-    const returnedState = request.nextUrl.searchParams.get("state")
-    const storedState = request.cookies.get("github_install_state")?.value
-
-    if (!returnedState || !storedState || returnedState !== storedState) {
-        const response = NextResponse.json(
-            { error: "Invalid GitHub installation state" },
-            { status: 403 }
+    const back = (result: string) => {
+        const response = NextResponse.redirect(
+            new URL(`/repositories?github=${result}`, request.url),
         )
-
         response.cookies.delete({
             name: "github_install_state",
             path: "/github/callback",
@@ -26,71 +21,25 @@ export async function GET(request: NextRequest) {
         return response
     }
 
-    const installationId = request.nextUrl.searchParams.get(
-        "installation_id"
-    )
-
-    const setupAction = request.nextUrl.searchParams.get(
-        "setup_action"
-    )
-
-    if (!installationId || (setupAction !== "install" && setupAction !== "update")) {
-        const response = NextResponse.json(
-            { error: "Invalid GitHub installation callback" },
-            { status: 400 }
-        )
-
-        response.cookies.delete({
-            name: "github_install_state",
-            path: "/github/callback",
-        })
-        return response
+    const params = request.nextUrl.searchParams
+    const state = params.get("state")
+    if (!state || state !== request.cookies.get("github_install_state")?.value) {
+        return back("check")
     }
 
-    const parsedInstallationId = Number(installationId)
-
-    if (!Number.isSafeInteger(parsedInstallationId) || parsedInstallationId <= 0) {
-        const response = NextResponse.json(
-            { error: "Invalid installation ID" },
-            { status: 400 }
-        )
-
-        response.cookies.delete({
-            name: "github_install_state",
-            path: "/github/callback",
-        })
-        return response
-    }
+    const id = Number(params.get("installation_id"))
+    if (!Number.isSafeInteger(id) || id <= 0) return back("check")
 
     try {
         await apiFetch("/users/github-installation", {
             method: "POST",
             body: JSON.stringify({
-                installation_id: parsedInstallationId,
+                installation_id: id,
             }),
         })
-
-        const response = NextResponse.redirect(
-            new URL("/?github=connected", request.url)
-        )
-
-        response.cookies.delete({
-            name: "github_install_state",
-            path: "/github/callback",
-        })
-
-        return response
-
-    } catch {
-        const response = NextResponse.redirect(
-            new URL("/?github=error", request.url)
-        )
-
-        response.cookies.delete({
-            name: "github_install_state",
-            path: "/github/callback",
-        })
-
-        return response
+        return back("connected")
+    } catch (error) {
+        console.error("GitHub installation could not be linked", error)
+        return back("error")
     }
 }

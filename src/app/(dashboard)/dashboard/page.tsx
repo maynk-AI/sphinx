@@ -167,7 +167,7 @@ export default function DashboardPage() {
               <div className="divide-y divide-border">
                 {sessions.slice(0, 4).map((session) => (
                   <Link
-                    href={`/interviews/${session.id}/report`}
+                    href={session.status === "completed" ? `/interviews/${session.id}/report` : `/interviews/${session.id}`}
                     key={session.id}
                     className="flex items-center gap-4 px-5 py-4 transition hover:bg-accent/50 sm:px-6"
                   >
@@ -228,7 +228,7 @@ export default function DashboardPage() {
                 <div>
                   <p className="text-sm font-medium">
                     {repositoryCount === null
-                      ? "Checking GitHub connection"
+                      ? busy ? "Checking GitHub connection" : "Couldn’t check GitHub connection"
                       : repositoryCount
                         ? `${repositoryCount} repositories available`
                         : "No repositories available"}
@@ -246,13 +246,13 @@ export default function DashboardPage() {
                 <FolderGit2 className="size-3.5" /> Manage repositories{" "}
                 <ArrowRight className="size-3.5" />
               </Link>
-              {repositoryCount === 0 && (
-                <Link
+              {(repositoryCount === 0 || repositoryCount === null) && (
+                <a
                   href="/github/install"
                   className="mt-3 block text-center text-xs text-primary hover:underline"
                 >
                   Connect GitHub account
-                </Link>
+                </a>
               )}
             </div>
           </article>
