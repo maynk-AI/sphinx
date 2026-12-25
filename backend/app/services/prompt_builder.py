@@ -1,7 +1,7 @@
+
 from openai.types.chat import ChatCompletionMessageParam
 
 from app.schemas.interview import Difficulty, QuestionCategory
-
 
 
 def build_question_prompt(
@@ -76,6 +76,7 @@ def build_question_prompt(
         {"role": "user", "content": user_prompt},
     ]
 
+
 def build_evaluation_prompt(
     question: str,
     answer: str,
@@ -108,6 +109,9 @@ criterion, weight, level, evidence, feedback.
 
 The feedback field must contain:
 strengths, weaknesses, improvements.
+
+Each feedback value must be a single string, not a list or object.
+All three keys are required.
 """
 
     user_prompt = f"""
@@ -131,10 +135,11 @@ Repository code evidence:
         {"role": "user", "content": user_prompt},
     ]
 
+
 def build_followup_prompt(
     original_question: str,
     candidate_answer: str,
-    evaluation_feedback: dict[str,object],
+    evaluation_feedback: dict[str, object],
     difficulty: Difficulty,
     category: QuestionCategory,
     repository_context: str,
