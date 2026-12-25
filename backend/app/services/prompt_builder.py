@@ -3,13 +3,15 @@ from openai.types.chat import ChatCompletionMessageParam
 from app.schemas.interview import Difficulty, QuestionCategory
 
 
+
 def build_question_prompt(
     repository_context: str,
     difficulty: Difficulty,
     category: QuestionCategory,
+    allowed_file_paths: list[str],
 ) -> list[ChatCompletionMessageParam]:
 
-  system_prompt = """
+    system_prompt = """
     You are SPHINX, an experienced technical interviewer
     conducting interviews for internship candidates.
 
@@ -24,6 +26,15 @@ def build_question_prompt(
     - Hard questions should test deeper reasoning, edge cases,
       and implementation decisions.
     - Keep questions clear and conversational.
+
+    File reference requirements:
+    - You MUST use only paths from the supplied ALLOWED FILE PATHS list.
+    - Copy file paths exactly, preserving spelling, case and punctuation.
+    - related_files must contain only paths from that list.
+    - code_evidence keys must contain only paths from that list.
+    - Never use directory names, shortened paths or reconstructed paths.
+    - If no file is relevant, return an empty related_files list.
+    - Never fabricate file paths.
 
     Rubric requirements:
     - Generate 3 to 5 distinct evaluation criteria.
@@ -47,17 +58,20 @@ def build_question_prompt(
     Code_evidence must be an object mapping file paths to code excerpts.
     """
 
-  user_prompt = f"""
+    user_prompt = f"""
     Generate one interview question using these details:
 
     Difficulty: {difficulty}
     Category: {category}
 
+    ALLOWED FILE PATHS:
+    {chr(10).join(allowed_file_paths)}
+
     Repository context:
     {repository_context}
     """
 
-  return [
+    return [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]

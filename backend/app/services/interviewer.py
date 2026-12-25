@@ -25,7 +25,6 @@ def format_repository_context(chunks: list[RepositoryChunk]) -> str:
         for chunk in chunks
 )
 
-
 async def generate_interview_question(
     difficulty: Difficulty,
     category: QuestionCategory,
@@ -38,6 +37,7 @@ async def generate_interview_question(
         .where(Repository.id == repository_id)
         .with_for_update(read=True)
     ).scalar_one_or_none()
+
     if repository is None or repository.sync_status != "completed":
         raise ValueError("Repository indexing is not complete")
 
@@ -47,8 +47,8 @@ async def generate_interview_question(
         raise ValueError("No chunks found for this repository")
 
     chunks = select_relevant_chunks(
-        chunks = chunks,
-        category=category
+        chunks=chunks,
+        category=category,
     )
 
     repository_context = format_repository_context(chunks)
@@ -56,14 +56,54 @@ async def generate_interview_question(
     if not repository_context.strip():
         raise ValueError("Repository context is empty")
 
+    allowed_files = sorted({chunk["file_path"] for chunk in chunks})
+    available_files = set(allowed_files)
+
     messages = build_question_prompt(
         repository_context=repository_context,
         difficulty=difficulty,
         category=category,
+        allowed_file_paths=allowed_files,
     )
 
     db.commit()
-    question = await generate_validated_completion(messages, InterviewQuestions)
+
+    question = await generate_validated_completion(
+        messages,
+        InterviewQuestions,
+    )
+
+    unknown_related = set(question.related_files) - available_files
+    unknown_evidence = set(question.code_evidence) - available_files
+
+    if unknown_related or unknown_evidence:
+        messages.append({
+            "role": "user",
+            "content": (
+                "Your previous response contained invalid file references.\n"
+                f"Invalid related_files: {sorted(unknown_related)}\n"
+                f"Invalid code_evidence keys: {sorted(unknown_evidence)}\n\n"
+                "Regenerate the complete JSON response. Use only exact file "
+                "paths from the ALLOWED FILE PATHS list in the original "
+                "prompt. Do not change the requested difficulty or category. "
+                "If no relevant files exist, use an empty related_files list "
+                "and an empty code_evidence object."
+            ),
+        })
+
+        question = await generate_validated_completion(
+            messages,
+            InterviewQuestions,
+        )
+
+        unknown_related = set(question.related_files) - available_files
+        unknown_evidence = set(question.code_evidence) - available_files
+
+        if unknown_related:
+            raise ValueError("AI returned unknown related files after retry")
+
+        if unknown_evidence:
+            raise ValueError("AI returned unknown evidence files after retry")
 
     if not question.question.strip():
         raise ValueError("AI generated an empty question")
@@ -78,24 +118,18 @@ async def generate_interview_question(
         raise ValueError("AI returned an invalid rubric")
 
     criterion_names = [item.criterion for item in question.rubric]
+
     if len(set(criterion_names)) != len(criterion_names):
         raise ValueError("AI returned duplicate rubric criteria")
 
-    if round(sum(item.weight for item in question.rubric),2) != 10:
+    if round(sum(item.weight for item in question.rubric), 2) != 10:
         raise ValueError("Rubric weights must total 10")
-
-    available_files = {chunk["file_path"] for chunk in chunks}
-
-    if not set(question.related_files).issubset(available_files):
-        raise ValueError("AI returned unknown related files")
-
-    if not set(question.code_evidence).issubset(available_files):
-        raise ValueError("AI returned unknown evidence files")
 
     if any(not evidence.strip() for evidence in question.code_evidence.values()):
         raise ValueError("AI returned empty code evidence")
 
     return question
+
 
 async def generate_followup_question(
     original_question:str,
