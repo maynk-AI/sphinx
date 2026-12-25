@@ -34,12 +34,14 @@ _operation_state: contextvars.ContextVar[_OperationState | None] = contextvars.C
     default=None,
 )
 
-client = AsyncOpenAI(
-    base_url=settings.gemini_base_url,
-    api_key=settings.gemini_api_key,
-    timeout=10.0,
-    max_retries=0,
-)
+def _create_client() -> AsyncOpenAI:
+    # A new client per request, so no connection is reused across event loops.
+    return AsyncOpenAI(
+        base_url=settings.gemini_base_url,
+        api_key=settings.gemini_api_key,
+        timeout=10.0,
+        max_retries=0,
+    )
 
 
 def _retry_status(error: Exception) -> tuple[bool, str]:
@@ -86,13 +88,14 @@ async def _request_model(
         state.attempt += 1
         state.model = model
         try:
-            response = await client.chat.completions.create(
-                response_format={"type": "json_object"},
-                model=model,
-                messages=messages,
-                temperature=0.7,
-                max_tokens=1000,
-            )
+            async with _create_client() as client:
+                response = await client.chat.completions.create(
+                    response_format={"type": "json_object"},
+                    model=model,
+                    messages=messages,
+                    temperature=0.7,
+                    max_tokens=1000,
+                )
             return response.choices[0].message.content or ""
         except (APIStatusError, APITimeoutError, APIConnectionError) as exc:
             retryable, status = _retry_status(exc)

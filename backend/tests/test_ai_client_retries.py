@@ -26,15 +26,35 @@ def synthetic_response(content: str = '{"ok":true}'):
     )
 
 
+class FakeAsyncClient:
+    def __init__(self, completion):
+        self.chat = SimpleNamespace(
+            completions=SimpleNamespace(create=completion)
+        )
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
 class GeminiRetryTests(unittest.IsolatedAsyncioTestCase):
     async def test_sdk_retries_are_disabled(self):
-        self.assertEqual(ai_client.client.max_retries, 0)
+        with patch.object(ai_client, "AsyncOpenAI") as sdk:
+            ai_client._create_client()
+
+        self.assertEqual(sdk.call_args.kwargs["max_retries"], 0)
 
     async def test_503_retries_with_primary_backoff_then_succeeds(self):
-        completion = AsyncMock(side_effect=[SyntheticStatusError(503), synthetic_response()])
+        completion = AsyncMock(
+            side_effect=[SyntheticStatusError(503), synthetic_response()]
+        )
         sleep = AsyncMock()
+
         with (
-            patch.object(ai_client.client.chat.completions, "create", completion),
+            patch.object(ai_client, "_create_client",
+                         side_effect=lambda: FakeAsyncClient(completion)),
             patch.object(ai_client.asyncio, "sleep", sleep),
         ):
             result = await ai_client.generate_completion([])
@@ -42,13 +62,23 @@ class GeminiRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, '{"ok":true}')
         self.assertEqual(completion.await_count, 2)
         self.assertEqual(sleep.await_args_list, [call(2.0)])
-        self.assertEqual(completion.await_args_list[0].kwargs["model"], settings.gemini_model)
+        self.assertEqual(
+            completion.await_args_list[0].kwargs["model"],
+            settings.gemini_model,
+        )
 
     async def test_429_respects_retry_after(self):
-        completion = AsyncMock(side_effect=[SyntheticStatusError(429, "8"), synthetic_response()])
+        completion = AsyncMock(
+            side_effect=[
+                SyntheticStatusError(429, "8"),
+                synthetic_response(),
+            ]
+        )
         sleep = AsyncMock()
+
         with (
-            patch.object(ai_client.client.chat.completions, "create", completion),
+            patch.object(ai_client, "_create_client",
+                         side_effect=lambda: FakeAsyncClient(completion)),
             patch.object(ai_client.asyncio, "sleep", sleep),
         ):
             await ai_client.generate_completion([])
@@ -57,28 +87,52 @@ class GeminiRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(completion.await_count, 2)
 
     async def test_timeouts_retry_primary_then_try_fallback(self):
-        timeout_error = APITimeoutError(request=SimpleNamespace(headers={}))
+        timeout_error = APITimeoutError(
+            request=SimpleNamespace(headers={})
+        )
         completion = AsyncMock(
-            side_effect=[timeout_error, timeout_error, timeout_error, timeout_error, synthetic_response()]
+            side_effect=[
+                timeout_error,
+                timeout_error,
+                timeout_error,
+                timeout_error,
+                synthetic_response(),
+            ]
         )
         sleep = AsyncMock()
+
         with (
-            patch.object(ai_client.client.chat.completions, "create", completion),
+            patch.object(ai_client, "_create_client",
+                         side_effect=lambda: FakeAsyncClient(completion)),
             patch.object(ai_client.asyncio, "sleep", sleep),
         ):
             result = await ai_client.generate_completion([])
 
         self.assertEqual(result, '{"ok":true}')
         self.assertEqual(completion.await_count, 5)
-        self.assertEqual(sleep.await_args_list, [call(2.0), call(5.0), call(10.0)])
-        models = [item.kwargs["model"] for item in completion.await_args_list]
-        self.assertEqual(models, [settings.gemini_model] * 4 + [settings.gemini_fallback_model])
+        self.assertEqual(
+            sleep.await_args_list,
+            [call(2.0), call(5.0), call(10.0)],
+        )
+        models = [
+            item.kwargs["model"]
+            for item in completion.await_args_list
+        ]
+        self.assertEqual(
+            models,
+            [settings.gemini_model] * 4
+            + [settings.gemini_fallback_model],
+        )
 
     async def test_400_does_not_retry_or_fallback(self):
-        completion = AsyncMock(side_effect=SyntheticStatusError(400))
+        completion = AsyncMock(
+            side_effect=SyntheticStatusError(400)
+        )
         sleep = AsyncMock()
+
         with (
-            patch.object(ai_client.client.chat.completions, "create", completion),
+            patch.object(ai_client, "_create_client",
+                         side_effect=lambda: FakeAsyncClient(completion)),
             patch.object(ai_client.asyncio, "sleep", sleep),
             self.assertLogs(ai_client.logger, level="WARNING"),
         ):
@@ -99,8 +153,10 @@ class GeminiRetryTests(unittest.IsolatedAsyncioTestCase):
 
         completion = AsyncMock(side_effect=completion)
         started = time.perf_counter()
+
         with (
-            patch.object(ai_client.client.chat.completions, "create", completion),
+            patch.object(ai_client, "_create_client",
+                         side_effect=lambda: FakeAsyncClient(completion)),
             patch.object(ai_client, "OPERATION_TIMEOUT_SECONDS", 0.02),
             self.assertLogs(ai_client.logger, level="WARNING"),
         ):
