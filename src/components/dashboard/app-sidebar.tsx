@@ -13,7 +13,6 @@ import {
   MessageSquareText,
   FolderGit2,
   History,
-  Command,
   PanelLeft,
   Sun,
   Moon,
@@ -33,6 +32,7 @@ import {
   SidebarMenuItem,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+import { BrandMark } from "@/components/brand-mark";
 
 const navigation = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -64,7 +64,7 @@ export function AppSidebar({
         <div className="group/brand relative flex h-full items-center px-4">
           <div className="flex min-w-0 items-center gap-3 group-data-[collapsible=icon]:mx-auto">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-accent">
-              <Command className="size-[18px] text-primary" />
+              <BrandMark className="size-7 object-contain" priority />
             </div>
 
             <span className="text-[15px] font-semibold tracking-[0.14em] text-sidebar-foreground group-data-[collapsible=icon]:hidden">

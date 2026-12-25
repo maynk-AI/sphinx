@@ -2,7 +2,8 @@ import { signIn, auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { Command, GitBranch, LockKeyhole, Sparkles } from "lucide-react";
+import { GitBranch, LockKeyhole, Sparkles } from "lucide-react";
+import { BrandMark } from "@/components/brand-mark";
 
 async function LoginContent() {
   await connection();
@@ -23,7 +24,7 @@ async function LoginContent() {
           <div className="absolute bottom-8 right-8 h-52 w-52 translate-x-1/4 translate-y-1/4 rounded-full border border-white/[.05]" />
           <div className="relative flex items-center gap-3">
             <div className="flex size-9 items-center justify-center rounded-lg border border-white/10 bg-white/[.04]">
-              <Command className="size-[18px] text-violet-300" />
+              <BrandMark className="size-7 object-contain" priority />
             </div>
             <span className="text-sm font-semibold tracking-[.15em] text-white">
               SPHINX
@@ -58,7 +59,7 @@ async function LoginContent() {
         <section className="flex min-h-[520px] flex-col justify-center px-6 py-10 sm:px-10 lg:px-12">
           <div className="mb-8 flex items-center gap-3 md:hidden">
             <div className="flex size-9 items-center justify-center rounded-lg border border-border bg-background">
-              <Command className="size-[18px] text-primary" />
+              <BrandMark className="size-7 object-contain" priority />
             </div>
             <span className="text-sm font-semibold tracking-[.15em]">
               SPHINX

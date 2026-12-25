@@ -16,8 +16,20 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SPHINX — AI Technical Interviewer",
+  applicationName: "Sphinx",
+  title: {
+    default: "Sphinx",
+    template: "%s | Sphinx",
+  },
   description: "Understand your code. Defend your decisions.",
+  icons: {
+    icon: [{ url: "/icon.png", type: "image/png", sizes: "512x512" }],
+    apple: [{ url: "/apple-icon.png", type: "image/png", sizes: "180x180" }],
+  },
+};
+
+export const viewport = {
+  themeColor: "#0b0b0e",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
